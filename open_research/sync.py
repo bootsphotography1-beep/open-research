@@ -58,8 +58,11 @@ def synchronize(state: dict) -> None:
     sourced = []  # One list per round of replies backed by at least one finding.
     for round_ in rounds:
         replies = []
-        # Completion order varies, so order by agent; repeated agents stay in sequence.
-        for result in sorted(round_.get("results", []), key=lambda item: item["agent"]):
+        # Keep later passes and peer reviews last. Break ties by agent, never finish time.
+        def order(item):
+            return item.get("phase") == "sync", item.get("batch", 0), item["agent"]
+
+        for result in sorted(round_.get("results", []), key=order):
             reply = {
                 "agent": result["agent"],
                 "findings": _findings(result.get("findings")),

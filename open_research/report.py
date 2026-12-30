@@ -112,6 +112,8 @@ def _round(state: dict, item: dict) -> str:
                 out += [f"### Agent {agent}", "", "No result.", ""]
             for number, result in enumerate(results, 1):
                 suffix = f", pass {number}" if len(results) > 1 else ""
+                if "phase" in result:
+                    suffix = f", {_text(result['phase'])} pass {int(result['batch'])}"
                 out += [f"### Agent {agent}{suffix}", ""]
                 if result.get("error"):
                     out += [f"**Error:** {_text(result['error'])}", ""]

@@ -137,6 +137,14 @@ class SynchronizeTests(unittest.TestCase):
             "Study battery recycling", "Compare regional grid costs",
             "Which policies changed demand?"])
 
+    def test_sync_review_outranks_earlier_research_from_teammate(self):
+        data = state((1, START, [
+            result(2, "A", "Early speculative direction") | {"phase": "research", "batch": 5},
+            result(1, "B", "Verify the new regional measurement") | {"phase": "sync", "batch": 1},
+        ]))
+        synchronize(data)
+        self.assertEqual(data["rounds"][0]["next"][0], "Verify the new regional measurement")
+
     def test_used_and_repeated_directions_fall_back_to_findings(self):
         data = state((1, START, [result(1, "Claim A", START[0] + "."),
                                  result(3, "Claim B", "Study battery recycling"),
