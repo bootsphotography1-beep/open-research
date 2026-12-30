@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-research"
+version = "0.1.0"
+description = "Six free OpenCode agents and one sourced morning report"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.scripts]
+open-research = "open_research.__main__:entry"
+
+[tool.setuptools]
+packages = ["open_research"]

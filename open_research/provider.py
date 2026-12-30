@@ -1,0 +1,145 @@
+"""The only live inference path. No API keys, provider fallback or paid search."""
+import asyncio
+import json
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from .sync import _url, parse_reply
+
+MODEL = "opencode/muse-ember-1.1-free"
+CATALOG = "https://opencode.ai/zen/v1/models"
+
+
+class RateLimit(Exception):
+    def __init__(self, delay=0):
+        self.delay = delay
+        super().__init__("OpenCode free usage limit reached")
+
+
+def validate(model):
+    if model != MODEL:
+        raise ValueError(f"refusing model {model!r}. Only {MODEL} is allowed")
+
+
+def check_prices(catalog):
+    """Fail closed if the model disappears, changes schema or gains a charge."""
+    def free(value):
+        if isinstance(value, dict):
+            return bool(value) and all(map(free, value.values()))
+        return type(value) in (int, float) and value == 0
+
+    try:
+        rows = [row for row in catalog["data"] if row["id"] == MODEL.split("/")[1]]
+        cost = rows[0]["cost"]
+        if (len(rows) == 1 and cost["text"]["input"]["price"] == 0
+                and cost["text"]["output"]["price"] == 0 and free(cost)):
+            return
+    except (KeyError, TypeError, IndexError):
+        pass
+    raise ValueError(f"cannot confirm zero pricing for {MODEL}. Live calls disabled")
+
+
+def verify_prices():
+    request = Request(CATALOG, headers={"User-Agent": "Open-Research/0.1"})
+    with urlopen(request, timeout=12) as response:
+        check_prices(json.load(response))
+
+
+def executable():
+    found = shutil.which("opencode")
+    if not found:
+        raise ValueError("install the OpenCode CLI or run with --mock")
+    path = Path(found).absolute()
+    if os.name == "nt" and path.suffix.lower() != ".exe":
+        # Launch the actual executable, never interpolate a prompt into cmd.exe.
+        path = path.parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+        if not path.is_file():
+            raise ValueError("put opencode.exe on PATH or install @opencode/cli")
+    return str(path)
+
+
+def environment(home):
+    keep = {"PATH", "SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC", "LANG", "LC_ALL",
+            "SSL_CERT_FILE", "SSL_CERT_DIR"}
+    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+    for name in ("HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR"):
+        env[name] = str(home)
+    for name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                 "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        env[name] = str(home / name.lower())
+    for name in ("AUTOUPDATE", "PROJECT_CONFIG", "CLAUDE_CODE", "EXTERNAL_SKILLS",
+                 "DEFAULT_PLUGINS"):
+        env["OPENCODE_DISABLE_" + name] = "1"
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
+        "model": MODEL, "small_model": MODEL, "enabled_providers": ["opencode"],
+        "websearch": False, "share": "disabled", "update": "disable",
+        "permissions": [
+            {"action": "*", "resource": "*", "effect": "deny"},
+            {"action": "webfetch", "resource": "https://*", "effect": "allow"},
+        ],
+    })
+    return env
+
+
+def failure(agent, reason):
+    return {"agent": agent, "findings": [], "questions": [], "next": "", "error": reason}
+
+
+def decode(output, agent):
+    """Keep claims only when OpenCode logged a successful fetch of the cited page."""
+    pages, chunks = set(), []
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            if re.search(r"\b429\b|rate.limit|free usage limit|too many requests", line, re.I):
+                raise RateLimit()
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "error":
+            error = event.get("error") or {}
+            if re.search(r"\b429\b|rate.limit|free.limit|free usage limit|too many requests",
+                         str(error), re.I):
+                ms = error.get("retryAfterMs") if isinstance(error, dict) else None
+                raise RateLimit(ms / 1000 if type(ms) in (int, float) else 0)
+            return failure(agent, "OpenCode provider error")
+        part = event.get("part") or {}
+        if event.get("type") == "text":
+            chunks.append(part.get("text", ""))
+        if part.get("tool") == "webfetch":
+            state = part.get("state", {})
+            if state.get("status") == "completed":
+                pages.add(_url(state.get("input", {}).get("url")))
+    reply = parse_reply("\n".join(chunks), agent)
+    for item in reply["findings"]:
+        item["urls"] = [url for url in item["urls"] if url in pages]
+    reply["findings"] = [item for item in reply["findings"] if item["urls"]]
+    if not reply["findings"] and not reply["error"]:
+        reply["error"] = "No finding backed by a successful webfetch"
+    return reply
+
+
+async def ask(agent, message):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+        home = Path(directory)
+        process = await asyncio.create_subprocess_exec(
+            executable(), "run", "--standalone", "--format", "json", "--title",
+            "Research", "--model", MODEL, cwd=home, env=environment(home),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            output, _ = await process.communicate(message.encode("utf-8"))
+        finally:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.wait()
+        return decode(output.decode("utf-8", "replace"), agent)

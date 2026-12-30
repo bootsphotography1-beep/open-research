@@ -1,0 +1,8 @@
+{
+  "prompt": "Which measures reduce urban heat during heat waves, and what evidence supports them?",
+  "research": 1800,
+  "sync": 600,
+  "rounds": 12,
+  "until": "07:30",
+  "model": "opencode/muse-ember-1.1-free"
+}
