@@ -1,6 +1,8 @@
 # Open Research
 
-Give six agents a question before bed. Wake up to a Markdown report with sources, open questions, and the paths each team explored.
+Give OpenCode a question before bed. Wake up to a Markdown report with sources, open questions and the paths each researcher explored.
+
+The [Windows nightly job](windows/README.md) runs two researchers in sequence with automatic free-model selection and a Chicago-time cutoff. The standalone CLI below retains the original six-agent schedule. For either mode, creating an empty file named `STOP` inside the current run directory ends research early and writes the report.
 
 ## Quickstart
 
@@ -55,7 +57,7 @@ Use `python -m open_research --config research.example.json` or copy [the exampl
 2. During sync, agents receive recent findings from all teams and open questions. They check another team's evidence and propose follow-ups. A local merge combines matching claims, unions sources and preserves agent and round provenance. It normalizes case, whitespace and terminal punctuation. Paraphrases can remain separate. If there is no evidence, the coordinator skips the review calls.
 3. Each team follows a distinct proposal backed by a sourced reply, falling back to open questions or verification work. Every request includes the original question. The sync window ends on schedule even when review finishes early. A stop time can end a partial round.
 
-Every live claim requires an HTTP(S) URL recorded by a successful OpenCode webfetch in that turn. The CLI is configured to allow HTTPS fetches only. A fetch record does not establish that the page supports the claim. Check the links before relying on the report. Use a restricted network environment if private services are reachable from your machine. Tool permissions do not provide network isolation.
+Every model claim requires a URL recorded by a successful OpenCode webfetch in that turn. Nightly reading-list excerpts are collected separately and labeled. A fetch record does not establish that the page supports the claim. Check the links before relying on the report. Use a restricted network environment if private services are reachable from your machine. Tool permissions do not provide network isolation.
 
 | Run file | Contents |
 | --- | --- |

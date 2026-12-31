@@ -7,3 +7,9 @@ build/
 dist/
 runs/
 .DS_Store
+review.url
+desktop.json
+directions/
+quota.json
+active.txt
+*-raw/

@@ -1,10 +1,12 @@
-"""The only live inference path. No API keys, provider fallback or paid search."""
+"""Only public zero-price Ember routes. Never inherit credentials or paid search."""
 import asyncio
 import json
 import os
 import re
 import shutil
 import tempfile
+import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -12,6 +14,8 @@ from .sync import _url, parse_reply
 
 MODEL = "opencode/muse-ember-1.1-free"
 CATALOG = "https://opencode.ai/zen/v1/models"
+CATALOGS = {"opencode": CATALOG, "opencode-go": CATALOG.replace("/v1/", "/go/v1/")}
+GLIMMER = re.compile(r"opencode(?:-go)?/(?:muse-)?ember-1\.5-glimmer(?:-free)?")
 
 
 class RateLimit(Exception):
@@ -25,7 +29,7 @@ def validate(model):
         raise ValueError(f"refusing model {model!r}. Only {MODEL} is allowed")
 
 
-def check_prices(catalog):
+def check_prices(catalog, model=MODEL):
     """Fail closed if the model disappears, changes schema or gains a charge."""
     def free(value):
         if isinstance(value, dict):
@@ -33,14 +37,42 @@ def check_prices(catalog):
         return type(value) in (int, float) and value == 0
 
     try:
-        rows = [row for row in catalog["data"] if row["id"] == MODEL.split("/")[1]]
+        rows = [row for row in catalog["data"] if row["id"] == model.split("/")[1]]
         cost = rows[0]["cost"]
         if (len(rows) == 1 and cost["text"]["input"]["price"] == 0
                 and cost["text"]["output"]["price"] == 0 and free(cost)):
             return
     except (KeyError, TypeError, IndexError):
         pass
-    raise ValueError(f"cannot confirm zero pricing for {MODEL}. Live calls disabled")
+    raise ValueError(f"cannot confirm zero pricing for {model}. Live calls disabled")
+
+
+def available(catalogs):
+    """Never guess a live ID. Require the exact family and a zero price in this catalog."""
+    models = []
+    for name, data in catalogs.items():
+        for row in data.get("data", []):
+            model = f"{name}/{row.get('id')}"
+            if model != MODEL and not GLIMMER.fullmatch(model):
+                continue
+            try:
+                check_prices(data, model)
+            except ValueError:
+                continue
+            models.append(model)
+    return sorted(models, key=lambda m: (m == MODEL, not m.startswith("opencode-go/")))
+
+
+def discover():
+    catalogs = {}
+    for name, url in CATALOGS.items():
+        try:
+            req = Request(url, headers={"User-Agent": "Open-Research/0.2"})
+            with urlopen(req, timeout=8) as response:
+                catalogs[name] = json.load(response)
+        except (OSError, ValueError):
+            continue
+    return available(catalogs)
 
 
 def verify_prices():
@@ -62,7 +94,9 @@ def executable():
     return str(path)
 
 
-def environment(home):
+def environment(home, model=MODEL):
+    if model != MODEL and not GLIMMER.fullmatch(model):
+        raise ValueError("Unsupported model")
     keep = {"PATH", "SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC", "LANG", "LC_ALL",
             "SSL_CERT_FILE", "SSL_CERT_DIR"}
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
@@ -75,7 +109,7 @@ def environment(home):
                  "DEFAULT_PLUGINS"):
         env["OPENCODE_DISABLE_" + name] = "1"
     env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
-        "model": MODEL, "small_model": MODEL, "enabled_providers": ["opencode"],
+        "model": model, "small_model": model, "enabled_providers": [model.split("/")[0]],
         "websearch": False, "share": "disabled", "update": "disable",
         "permissions": [
             {"action": "*", "resource": "*", "effect": "deny"},
@@ -87,6 +121,24 @@ def environment(home):
 
 def failure(agent, reason):
     return {"agent": agent, "findings": [], "questions": [], "next": "", "error": reason}
+
+
+def retry_delay(error):
+    if not isinstance(error, dict):
+        return 0
+    ms = error.get("retryAfterMs")
+    delay = ms / 1000 if type(ms) in (int, float) else 0
+    headers = (error.get("response") or {}).get("headers") or {}
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            if key.lower() == "retry-after":
+                try:
+                    seconds = (int(value) if str(value).isdigit()
+                               else parsedate_to_datetime(value).timestamp() - time.time())
+                    delay = max(delay, seconds)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+    return delay
 
 
 def decode(output, agent):
@@ -105,8 +157,7 @@ def decode(output, agent):
             error = event.get("error") or {}
             if re.search(r"\b429\b|rate.limit|free.limit|free usage limit|too many requests",
                          str(error), re.I):
-                ms = error.get("retryAfterMs") if isinstance(error, dict) else None
-                raise RateLimit(ms / 1000 if type(ms) in (int, float) else 0)
+                raise RateLimit(retry_delay(error))
             return failure(agent, "OpenCode provider error")
         part = event.get("part") or {}
         if event.get("type") == "text":
@@ -124,12 +175,15 @@ def decode(output, agent):
     return reply
 
 
-async def ask(agent, message):
+async def ask(agent, message, model=MODEL):
+    if model != MODEL and model not in await asyncio.to_thread(discover):
+        raise ValueError("Glimmer is unavailable at zero cost")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         home = Path(directory)
         process = await asyncio.create_subprocess_exec(
             executable(), "run", "--standalone", "--format", "json", "--title",
-            "Research", "--model", MODEL, cwd=home, env=environment(home),
+            "Research", "--model", model, cwd=home, env=environment(home, model),
+            creationflags=0x08000000 if os.name == "nt" else 0,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
