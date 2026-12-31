@@ -119,6 +119,8 @@ async def _batch(state, folder, clock, end, pending):
     cutoff = min(end, clock.time() + PASS_SECONDS)
     try:
         while active:
+            if (folder / "STOP").exists():
+                break
             remaining = cutoff - clock.time()
             if remaining <= 0:
                 for agent in active.values():
@@ -150,6 +152,9 @@ async def run(state, folder, clock=WallClock):
         provider.executable()
     checked_until = 0
     while True:
+        if (folder / "STOP").exists():
+            state["stop_reason"] = "STOP"
+            break
         now = clock.time()
         if state["until"] is not None and now >= state["until"]:
             break
