@@ -1,10 +1,14 @@
 # Windows nightly job
 
-This mode uses two researchers and a single inference slot. Each round takes two successive direction items from a numbered Markdown list. Researchers share a cited log. Local sync deduplicates findings and saves each item's follow-up for its next turn. The desktop job stops at 08:00 America/Chicago or on a STOP file. It uses the Chicago date the night began, including after midnight.
+The Windows job uses **Mistral 5 Flash** (`mistral-5-0-flash`, `reasoning_effort=high`). It sends directions, retrieved passages and recent shared evidence to Mistral's chat completions API. This consumes API allowance and can cost money if pay-as-you-go is enabled. No billing settings are changed. Never put credentials in prompts, source files or configuration JSON.
+
+Each round assigns three direction items to three pairs of investigators and reviewers. Research runs in a 30-minute window followed by a ten-minute local sync window. The scheduler merges citations, saves branch decisions and rotates through the numbered directions. Each team gets evidence from the reading list, prior excerpts and follow-up links. It accepts model claims only with URLs from the evidence supplied to that request. Review the source text before relying on any claim.
+
+The desktop job stops at 08:00 America/Chicago or on a STOP file. It uses the Chicago date the night began, including after midnight.
 
 ## Install
 
-Use a Windows desktop on Pacific time, Python 3.11+ with the Python launcher, and OpenCode CLI 2.7.0. In PowerShell from the staging checkout, run these commands after installing OpenCode.
+Use a Windows desktop on Pacific time and Python 3.11+ with the Python launcher. Set `MISTRAL_API_KEY` for the scheduled user or use an existing Windows Credential Manager entry for Mistral Vibe (`ai.mistral.vibe`). The environment variable takes precedence. Vibe credentials used outside Vibe count against the API allocation. Install OpenCode CLI 2.7.0 for emergency Muse access. In PowerShell from the staging checkout, run these commands.
 
 ```powershell
 $root = "$env:LOCALAPPDATA\OpenResearch"
@@ -36,10 +40,12 @@ Settings and data live under `%LOCALAPPDATA%\OpenResearch`, outside the checkout
 
 Optional `directions\sources.json` can provide a trusted HTTPS reading list. Use an object with `direction` equal to the trimmed Markdown prompt and `urls` containing one array of public URLs per numbered item in order. Only supply sources you trust. Each turn reads up to four previously unvisited pages until two yield passages, including during model cooldowns. Excerpts are labeled and cited using the final page URL. Treat them as source material requiring review. Pages with no usable static text can yield nothing.
 
-### Free usage and handoff
+### Model limits and handoff
 
-Each turn checks both official OpenCode catalogs. Only an Ember 1.5 Glimmer ID matching the allowed family with zero published charges may precede `opencode/muse-ember-1.1-free`. Missing, nonzero or unrecognized prices exclude the route. The free Muse ID is on the OpenCode free provider. The priced Go Muse alias is excluded. A Glimmer failure or throttle permits immediate fallback to free Muse if eligible. Per-model cooldowns persist in `quota.json`. Backoff starts at two minutes and doubles to two hours, with 1–30 seconds of jitter and any longer server interval respected.
+The first Mistral request runs alone. The scheduler uses advertised request and remaining token limits to size subsequent waves, up to six simultaneous requests. Without usable headers it stays serial. HTTP 429 pauses Mistral for the larger of the server's retry interval or exponential backoff plus jitter. A monthly allowance error (HTTP 402) records the provider's UTC reset when available. The job persists holds across restarts in `quota.json` and automatically returns to Mistral once eligible.
 
-The initial live probe returned a 4,298-second wait and no requests-per-minute figure. The conservative 12-minute spacing divides that observed wait into six slots, rounded up to a full minute. Each pair has a two-minute local sync window. A request can involve several model turns. The cooldown always wins over the nominal spacing.
+Only `opencode/muse-ember-1.1-free` may run as emergency backup. Each dispatch requires zero published prices and an isolated OpenCode profile. During a prolonged Mistral outage, new rounds rotate two direction items with one request at a time, 12-minute spacing and a two-minute sync. If Muse is also unavailable, the job still saves source excerpts and logs the gap. Check `events.jsonl` for actual model responses, rate limits and fallback use. The configured primary model in the report is not proof of successful inference.
+
+The optional webhook is a separate review integration. No review credentials are included.
 
 The launcher marks completed folders `READY`. Optionally put a private HTTPS webhook in `review.url` for a separate review service. It receives only a ready event and must have its own access to the run files. Accepted delivery creates `QUEUED`; the reviewer should create `SENT` after delivering the summary. Without confirmation the launcher retries on later checks, at most hourly after acceptance. Keep private URLs, vault paths, prompts and review credentials out of version control.

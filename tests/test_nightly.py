@@ -12,6 +12,7 @@ class NightTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_page_does_not_use_up_source_budget(self):
         with tempfile.TemporaryDirectory() as path:
             folder = Path(path)
+            n.write_json(folder / "quota", {n.mistral.MODEL: {"until": time.time()+900}})
             row = {"claim": "Original evidence", "urls": ["https://example.org/evidence"]}
             with patch.object(n.sources, "read", side_effect=[[], [], [row]]), \
                     patch.object(p, "discover", return_value=[]):
@@ -50,35 +51,14 @@ class NightTests(unittest.IsolatedAsyncioTestCase):
             p.decode('{"type":"error","error":{"status":429,"response":{"headers":{"Retry-After":"600"}}}}', 1)
         self.assertEqual(caught.exception.delay, 600)
 
-    def test_glimmer_first_only_with_zero_cost(self):
+    def test_only_zero_price_muse_is_eligible(self):
         def row(name, cost):
             return {"id": name, "cost": {"text": {"input": {"price": cost},
                                                    "output": {"price": 0}}}}
-        preferred = row("muse-ember-1.5-glimmer-free", 0)
+        other = row("muse-ember-1.5-glimmer-free", 0)
         fallback = row("muse-ember-1.1-free", 0)
-        self.assertEqual(p.available({"opencode": {"data": [fallback, preferred]}}),
-                         ["opencode/muse-ember-1.5-glimmer-free", p.MODEL])
-        self.assertEqual(p.available({"opencode-go": {"data": [row(preferred["id"], 1)]},
-                                      "opencode": {"data": [fallback]}}), [p.MODEL])
-
-    async def test_glimmer_limit_falls_back_and_stays_cooled(self):
-        first = "opencode/muse-ember-1.5-glimmer-free"
-        quota = {}
-        calls = []
-
-        async def ask(agent, msg, model):
-            calls.append(model)
-            if model == first:
-                raise p.RateLimit(5000)
-            return {"findings": [1], "error": ""}
-
-        with patch.object(p, "ask", ask):
-            now = time.time()
-            result = await n.infer([first, p.MODEL], quota, 1, "message")
-            self.assertEqual(result["model"], p.MODEL)
-            self.assertGreaterEqual(quota[first]["until"], now + 5000)
-            self.assertEqual(calls, [first, p.MODEL])
-            self.assertIsNone(await n.infer([first, p.MODEL], quota, 2, "message"))
+        self.assertEqual(p.available({"opencode": {"data": [fallback, other]}}), [p.MODEL])
+        self.assertEqual(p.available({"opencode": {"data": [row(fallback["id"], 1)]}}), [])
 
     async def test_stop_cancels_inflight(self):
         with tempfile.TemporaryDirectory() as path:

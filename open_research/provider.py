@@ -14,8 +14,7 @@ from .sync import _url, parse_reply
 
 MODEL = "opencode/muse-ember-1.1-free"
 CATALOG = "https://opencode.ai/zen/v1/models"
-CATALOGS = {"opencode": CATALOG, "opencode-go": CATALOG.replace("/v1/", "/go/v1/")}
-GLIMMER = re.compile(r"opencode(?:-go)?/(?:muse-)?ember-1\.5-glimmer(?:-free)?")
+
 
 
 class RateLimit(Exception):
@@ -48,31 +47,19 @@ def check_prices(catalog, model=MODEL):
 
 
 def available(catalogs):
-    """Never guess a live ID. Require the exact family and a zero price in this catalog."""
-    models = []
-    for name, data in catalogs.items():
-        for row in data.get("data", []):
-            model = f"{name}/{row.get('id')}"
-            if model != MODEL and not GLIMMER.fullmatch(model):
-                continue
-            try:
-                check_prices(data, model)
-            except ValueError:
-                continue
-            models.append(model)
-    return sorted(models, key=lambda m: (m == MODEL, not m.startswith("opencode-go/")))
+    try:
+        check_prices(catalogs["opencode"])
+    except (KeyError, ValueError):
+        return []
+    return [MODEL]
 
 
 def discover():
-    catalogs = {}
-    for name, url in CATALOGS.items():
-        try:
-            req = Request(url, headers={"User-Agent": "Open-Research/0.2"})
-            with urlopen(req, timeout=8) as response:
-                catalogs[name] = json.load(response)
-        except (OSError, ValueError):
-            continue
-    return available(catalogs)
+    try:
+        verify_prices()
+    except (OSError, ValueError):
+        return []
+    return [MODEL]
 
 
 def verify_prices():
@@ -95,8 +82,7 @@ def executable():
 
 
 def environment(home, model=MODEL):
-    if model != MODEL and not GLIMMER.fullmatch(model):
-        raise ValueError("Unsupported model")
+    validate(model)
     keep = {"PATH", "SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC", "LANG", "LC_ALL",
             "SSL_CERT_FILE", "SSL_CERT_DIR"}
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
@@ -176,8 +162,7 @@ def decode(output, agent):
 
 
 async def ask(agent, message, model=MODEL):
-    if model != MODEL and model not in await asyncio.to_thread(discover):
-        raise ValueError("Glimmer is unavailable at zero cost")
+    validate(model)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         home = Path(directory)
         process = await asyncio.create_subprocess_exec(
