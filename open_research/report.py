@@ -65,7 +65,7 @@ def _tree(state: dict, rounds: list) -> list[str]:
     out = [f"- **Prompt:** {_text(state.get('prompt'), 160)}"]
     for item in rounds:
         out.append(f"  - [Round {int(item['number'])}](rounds/{_round_name(item)})")
-        for index, team in enumerate(teams):
+        for index, team in enumerate(item.get("teams", teams)):
             results = [r for r in item.get("results") or [] if r.get("agent") in team]
             found = sum(len(r.get("findings") or []) for r in results)
             errors = sum(bool(r.get("error")) for r in results)
@@ -77,7 +77,7 @@ def _tree(state: dict, rounds: list) -> list[str]:
     if rounds and rounds[-1].get("next"):
         out.append("  - Next")
         out += [
-            f"    - Team {i + 1}: {_at(rounds[-1]['next'], i)}" for i in range(len(teams))
+            f"    - Team {i + 1}: {_at(rounds[-1]['next'], i)}" for i in range(len(rounds[-1]["next"]))
         ]
     return out
 
@@ -87,7 +87,8 @@ def _gaps(rounds: list, findings: list, teams=TEAMS) -> list[str]:
     for item in rounds:
         label = f"Round {int(item['number'])}"
         results = item.get("results") or []
-        missing = sorted({a for team in teams for a in team} - {r.get("agent") for r in results})
+        missing = sorted({a for team in item.get("teams", teams) for a in team}
+                         - {r.get("agent") for r in results})
         if missing:
             out.append(f"{label}: no result from {_numbers('agent', missing)}.")
         out += [
@@ -102,7 +103,7 @@ def _gaps(rounds: list, findings: list, teams=TEAMS) -> list[str]:
 
 
 def _round(state: dict, item: dict) -> str:
-    teams = state.get("teams", TEAMS)
+    teams = item.get("teams", state.get("teams", TEAMS))
     out = _header(f"Round {int(item['number'])}", state)
     out += ["[Morning report](../morning-report.md)", ""]
     for index, team in enumerate(teams):

@@ -2,7 +2,7 @@
 
 Give OpenCode a question before bed. Wake up to a Markdown report with sources, open questions and the paths each researcher explored.
 
-The [Windows nightly job](windows/README.md) runs two researchers in sequence with automatic free-model selection and a Chicago-time cutoff. The standalone CLI below retains the original six-agent schedule. For either mode, creating an empty file named `STOP` inside the current run directory ends research early and writes the report.
+The [Windows nightly job](windows/README.md) defaults to Mistral 5 Flash with high reasoning. It uses the Mistral API allowance and may incur charges if billing is enabled. Three pairs investigate and review sources, with free Muse as the emergency fallback. The standalone CLI below retains its six-agent, free-only OpenCode schedule. For either mode, creating an empty file named `STOP` inside the current run directory ends research early and writes the report.
 
 ## Quickstart
 
@@ -66,7 +66,7 @@ Every model claim requires a URL recorded by a successful OpenCode webfetch in t
 | `findings.jsonl` | Deduplicated shared evidence, one JSON object per line |
 | `state.json` | Local checkpoint including prompt, responses, timing and retry state |
 
-## Free-only model policy
+## Standalone CLI free-only model policy
 
 On December 29, 2026, OpenCode's CLI and [Go catalog](https://opencode.ai/zen/go/v1/models) did not list Ember 1.5 Glimmer. The Go entry `opencode-go/muse-ember-1.1` has nonzero prices. The active free fallback is **`opencode/muse-ember-1.1-free`** in the [OpenCode catalog](https://opencode.ai/zen/v1/models). [OpenCode's pricing page](https://opencode.ai/docs/zen/) describes it as free for a limited time. This uses OpenCode's free provider, outside the paid Go subscription.
 
